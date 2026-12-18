@@ -192,7 +192,7 @@ def test_a_base_is_never_swapped_for_another_file(tmp_path):
         "manus.yaml": f"no such file: .*{hint}",  # not next to it: no fallback
         "''": "must be a file path",
         ".": "no such file",
-        "../configs/manus.yaml": "no such file: .*configs/manus.yaml$",
+        "../configs/manus.yaml": r"no such file: .*configs[\\/]manus.yaml$",
         "package:nope.yaml": "no such packaged config",
         "package:../x.yaml": "no such packaged config",
     }

@@ -1,6 +1,7 @@
 """Robustness of the live pipeline: broken frames, stale frames, tracking loss, start and quit."""
 
 import queue
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -23,6 +24,11 @@ from orca_teleop.pipeline import (
     run,
 )
 from orca_teleop.retargeting.retargeter import TargetPose
+
+# On Windows, os.kill() ends the process instead of signalling it, and there is no SIGHUP.
+posix_signals = pytest.mark.skipif(
+    sys.platform == "win32", reason="signals a process with os.kill(): POSIX only"
+)
 
 
 def _broken_frames() -> dict[str, np.ndarray]:
@@ -476,6 +482,7 @@ class _ClosingSink(_NeverConnectSink):
         self.closed = True
 
 
+@posix_signals
 def test_two_ctrl_c_in_a_row_still_close_the_hand(monkeypatch):
     """Under `uv run` one Ctrl+C arrives twice; the second must not cut the shutdown short."""
     import os
@@ -730,6 +737,7 @@ def test_a_failing_camera_close_does_not_skip_the_torque_off(monkeypatch):
     assert hand.calls == ["init", "torque off", "disconnect"]
 
 
+@posix_signals
 def test_a_doubled_ctrl_c_during_start_up_still_closes_the_hand(monkeypatch):
     """Under `uv run`: the first Ctrl+C stops init, the second lands in the shutdown."""
     import os
@@ -753,6 +761,7 @@ def test_a_doubled_ctrl_c_during_start_up_still_closes_the_hand(monkeypatch):
     assert signal.getsignal(signal.SIGINT) is previous
 
 
+@posix_signals
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
 def test_sigterm_and_sighup_close_the_hand(monkeypatch, name):
     """A closed terminal (SIGHUP) or a kill (SIGTERM) must not leave the torque on."""
