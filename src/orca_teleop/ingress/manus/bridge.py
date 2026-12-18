@@ -539,8 +539,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s | %(message)s")
     bridge = ManusBridge(wire.zmq_address(args.bind), args.calibration_dir)
-    for stop_signal in (signal.SIGTERM, signal.SIGHUP):  # kill, or the SSH session closing
-        signal.signal(stop_signal, lambda *_: bridge.stop())  # end cleanly: SDK shutdown
+    for name in ("SIGTERM", "SIGHUP"):  # kill, or the SSH session closing (no SIGHUP on Windows)
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: bridge.stop())  # end cleanly
     bridge.run()
 
 
