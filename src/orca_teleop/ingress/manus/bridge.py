@@ -485,8 +485,9 @@ class ManusBridge:
                 counts[key] = counts.get(key, 0) + 1
             if self._t_sent - t_stats >= _STATS_EVERY_S:
                 elapsed = self._t_sent - t_stats
-                rates = (f"{k} {n / elapsed:.0f}" for k, n in sorted(counts.items()))
-                logger.info("Sent per second: %s", ", ".join(rates))
+                if elapsed > 0:  # 0 only with a 0 s interval on a coarse clock (Windows ~16 ms)
+                    rates = (f"{k} {n / elapsed:.0f}" for k, n in sorted(counts.items()))
+                    logger.info("Sent per second: %s", ", ".join(rates))
                 if late:
                     text = f"The bridge falls behind: it skips hand frames older than {STALE_S:g} s"
                     self._warn("falling_behind", text + " (a slow computer?)")
