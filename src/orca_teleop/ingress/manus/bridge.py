@@ -1,7 +1,7 @@
-"""MANUS glove bridge: MANUS SDK (Linux, integrated mode) -> ``GloveState`` messages on ZMQ.
+"""MANUS glove bridge: MANUS SDK (integrated mode) -> ``GloveState`` messages on ZMQ.
 
-Runs on the Linux computer the gloves' dongle is plugged into; the MANUS SDK drives the
-dongle itself (no MANUS Core). Teleop on this computer listens to it with
+Runs on the Linux or Windows computer the gloves' dongle is plugged into; the MANUS SDK
+drives the dongle itself (no MANUS Core). Teleop on this computer listens to it with
 ``orca-teleop-hand --source manus``; on another computer, through an SSH tunnel to port
 2044, or with ``--bind tcp://0.0.0.0:2044`` here and ``--glove-address <this computer>:2044``
 there (README, MANUS gloves).

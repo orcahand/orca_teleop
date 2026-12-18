@@ -18,6 +18,9 @@ tests/
    uv sync --extra teleop --extra test
    ```
 
+   On Windows, PyPI has no pinocchio: set up with conda instead, as in
+   [Windows](#windows).
+
 2. Get the hand models. On v2 the retargeter solves on
    `v2/models/urdf/orcahand_right.urdf` of
    [orcahand_description](https://github.com/orcahand/orcahand_description) `main`,
@@ -133,13 +136,13 @@ seen again it eases over to it in half a second, as it does at start from
 wherever the hand is. Quitting turns torque off where the hand is, without moving
 it first.
 
-## MANUS gloves (Linux)
+## MANUS gloves
 
 Gloves always take two programs, on every OS:
 
-- The **bridge** runs on the Linux computer that the gloves' USB dongle is plugged
-  into (the "glove computer"). There the MANUS SDK reads the gloves, and the bridge
-  sends every frame on a ZMQ address (port 2044).
+- The **bridge** runs on the Linux or Windows computer that the gloves' USB dongle is
+  plugged into (the "glove computer"). There the MANUS SDK reads the gloves, and the
+  bridge sends every frame on a ZMQ address (port 2044).
 - **Teleop** reads that address on any OS (Linux, macOS, Windows) and retargets the
   glove's hand with the same retargeter as the webcam.
 
@@ -152,10 +155,11 @@ gloves -> dongle -> [glove computer] MANUS SDK -> bridge.py --ZMQ :2044--> [tele
 ### What you need
 
 - MANUS gloves with their USB dongle, and a MANUS licence with the SDK, SDK
-  Integrated and Linux features (the Robotics edition). The licence is on the
-  dongle, so keep the dongle plugged in.
+  Integrated and (for Linux) Linux features (the Robotics edition). The licence is on
+  the dongle, so keep the dongle plugged in.
 - A glove computer with Linux on x86_64 or ARM64 and Python 3.10 or newer. The
-  commands below are for Ubuntu/Debian. Windows with MANUS Core is not supported yet.
+  commands below are for Ubuntu/Debian. On Windows x64 the bridge runs too, without
+  MANUS Core: see [Windows](#windows).
 - A teleop computer with this repo set up (see [Setup](#setup)). It can be the glove
   computer.
 
@@ -335,6 +339,76 @@ readers should skip the messages without hands. Every message also carries the
 active warnings (`wire.bridge_warnings()`), and a `status` message without hands
 carries them at least once a second.
 
+## Windows
+
+On Windows, gloves and hand run on one computer: the MANUS SDK for Windows reads the
+dongle itself (integrated mode, without MANUS Core), the bridge sends on
+`127.0.0.1:2044`, and teleop drives the hand on its COM port. Nothing goes over the
+network. PyPI has no Windows build of pinocchio, so the environment is a conda one:
+pinocchio from conda-forge (`environment.yml`), everything else at `uv.lock`'s versions.
+
+### 1. Set up (once)
+
+1. Install [Miniforge](https://github.com/conda-forge/miniforge) and
+   [uv](https://docs.astral.sh/uv/). So that `conda activate` works in PowerShell, run
+   once (the first in the Miniforge Prompt):
+
+   ```powershell
+   conda init powershell
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   ```
+
+2. Clone orcahand_description (see [Setup](#setup), step 2), and unzip MANUS's SDK
+   package for Windows (`MANUS_Core_<version>_SDK_Windows.zip`), for example to
+   `C:\MANUS_SDK`.
+3. In a new PowerShell, from this repository's folder, build the environment
+   `orca-teleop`:
+
+   ```powershell
+   .\scripts\setup_windows.ps1 -DescriptionDir C:\path\to\orcahand_description -ManusSdkDir C:\MANUS_SDK
+   ```
+
+   The two folders are stored in the environment (`ORCAHAND_DESCRIPTION_DIR`, and
+   `PYTHONPATH` for the MANUS SDK), so every `conda activate orca-teleop` sets them.
+   After a pull that changes `uv.lock` or `environment.yml`, run the script again
+   (without arguments). `pytest` checks the environment; the tests that signal their
+   own process are POSIX only and are skipped.
+
+### 2. Calibrate the gloves (once per person)
+
+As on Linux ([step 2](#2-calibrate-the-gloves-once-per-person)), with the SDK client of
+the Windows package, while the bridge is stopped. It saves the files in the current
+folder:
+
+```powershell
+conda activate orca-teleop
+mkdir $HOME\gloves; cd $HOME\gloves
+python C:\MANUS_SDK\Python\examples\sdk_client.py
+```
+
+### 3. Each session
+
+Close MANUS Core if it runs, and press Disconnect in orca_ui: one program at a time
+holds the dongle, and one the hand. Then, in two PowerShell windows:
+
+```powershell
+# window 1: the bridge
+conda activate orca-teleop
+python -m orca_teleop.ingress.manus.bridge --calibration-dir $HOME\gloves
+
+# window 2: teleop; check the hand model in the browser first, then drop --dry-run
+conda activate orca-teleop
+orca-teleop-hand --source manus --dry-run --viewer
+```
+
+Ctrl+C stops either; teleop turns the torque off where the hand is. The hand is found
+on its COM port by itself; a hand without a calibration calibrates at the first start
+(see [Run](#run)).
+
+If `import torch` fails with `WinError 127` or `OMP: Error #15`, the environment has
+conda's MKL, whose OpenMP runtime clashes with torch's: build it with the script, whose
+`environment.yml` picks OpenBLAS.
+
 ## Retargeting
 
 The default teleop backend is `adaptive_analytical`, an Orca-native port of the Wuji-style
@@ -364,7 +438,7 @@ config's `type` stops with an error.
 
 ## Measure fidelity
 
-Record a webcam session with `--record DIR` (gloves: see [MANUS gloves](#manus-gloves-linux)). Replay it into the normal pipeline, as
+Record a webcam session with `--record DIR` (gloves: see [MANUS gloves](#manus-gloves)). Replay it into the normal pipeline, as
 if it came from the camera, or score how well each finger is matched. The replay
 needs the robot side running first, waiting for a publisher:
 `orca-teleop-urdf --no-local`, or `orca-teleop-hand … --no-local` (for a glove

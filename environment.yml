@@ -1,0 +1,18 @@
+# Windows only: the conda part of the teleop environment. Use scripts/setup_windows.ps1,
+# which builds the environment from this file and then installs everything else at
+# uv.lock's versions (README, Windows).
+#
+# PyPI has no Windows build of pinocchio (`pin`), so it comes from conda-forge. Keep the
+# pins in step with uv.lock: pinocchio-python = its `pin`, numpy = its numpy for Python 3.12.
+name: orca-teleop
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pinocchio-python=3.9.0
+  - numpy=2.3.5
+  # OpenBLAS without OpenMP. conda-forge's default BLAS on Windows is MKL, whose OpenMP
+  # runtime clashes with the one torch ships: `import torch` then fails with WinError 127
+  # or "OMP: Error #15".
+  - libblas=*=*openblas
+  - libopenblas=*=pthreads*
