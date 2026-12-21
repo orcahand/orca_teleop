@@ -464,6 +464,10 @@ def _fake_manus_sdk(monkeypatch, skeletons: dict[int, np.ndarray], node_orders: 
             hosts[0].hostName = b"glove-pc"
             return 0
 
+        def CoreSdk_GetRawSkeletonPinchCompensation(self, enabled):
+            enabled[0] = True
+            return 0
+
         def CoreSdk_GetRawSkeletonInfo(self, i, info):
             info.gloveId, info.nodesCount = ids[i], len(skeletons[ids[i]])
             return 0  # no publishTime: MANUS's examples copy the stream's in
@@ -605,6 +609,7 @@ def test_the_bridge_streams_sorted_hands_from_the_sdk(monkeypatch, tmp_path, cap
     assert calls[-1] == "CoreSdk_ShutDown"
     assert module.lib.calibrations == {11: b"right glove .mcal"}
     log = caplog.text
+    assert "MANUS pinch compensation: on" in log
     assert f"Loaded the right glove's calibration {tmp_path / 'Calibration_right.mcal'}" in log
     assert "Streaming UNCALIBRATED left glove" in log and "Calibration_left.mcal" in log
     assert list(wire.bridge_warnings(raw)) == ["uncalibrated_left"]  # teleop hears it too

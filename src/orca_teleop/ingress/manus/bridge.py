@@ -244,6 +244,7 @@ class ManusBridge:
         if self._stop.is_set():
             return
         self._clear("not_connected", "The MANUS SDK is connected now")
+        self._log_pinch_compensation()
         # The hand stays at the origin: the retargeter wants the fingers, not the wrist path.
         if not self._ok(lib.CoreSdk_SetRawSkeletonHandMotion(enums.HandMotion.None_)):
             self._warn("hand_motion", "Could not turn off the skeleton's hand motion")
@@ -262,6 +263,19 @@ class ManusBridge:
             return False
         logger.info("MANUS SDK connected (%s)", ffi.string(hosts[0].hostName).decode())
         return True
+
+    def _log_pinch_compensation(self) -> None:
+        """Whether the SDK pulls the raw skeleton's fingertips together in a pinch: it moves
+        the hands the retargeter gets, and MANUS's default for it has changed before."""
+        enabled = self.ffi.new("bool*")
+        result = self.lib.CoreSdk_GetRawSkeletonPinchCompensation(enabled)
+        if self._ok(result):
+            logger.info("MANUS pinch compensation: %s", "on" if enabled[0] else "off")
+        else:
+            logger.warning(
+                "Could not read the MANUS pinch compensation (%s)",
+                _name(self.enums.SDKReturnCode, result),
+            )
 
     # ----- SDK threads: copy the data out of C memory and queue it, nothing more ----------
 
