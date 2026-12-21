@@ -442,6 +442,7 @@ def _fake_manus_sdk(monkeypatch, skeletons: dict[int, np.ndarray], node_orders: 
     class Lib:
         calibration_result = 1  # SetGloveCalibrationReturnCode.Success
         hosts = 1  # 0: the SDK finds no host (no dongle, no licence)
+        pinch_compensation = False  # off as on a fresh MANUS Core 3.2.0
         calibrations: dict[int, bytes] = {}
 
         def __getattr__(self, name):
@@ -464,8 +465,13 @@ def _fake_manus_sdk(monkeypatch, skeletons: dict[int, np.ndarray], node_orders: 
             hosts[0].hostName = b"glove-pc"
             return 0
 
+        def CoreSdk_SetRawSkeletonPinchCompensation(self, enable):
+            calls.append("CoreSdk_SetRawSkeletonPinchCompensation")
+            self.pinch_compensation = bool(enable)
+            return 0
+
         def CoreSdk_GetRawSkeletonPinchCompensation(self, enabled):
-            enabled[0] = True
+            enabled[0] = self.pinch_compensation
             return 0
 
         def CoreSdk_GetRawSkeletonInfo(self, i, info):
@@ -609,6 +615,7 @@ def test_the_bridge_streams_sorted_hands_from_the_sdk(monkeypatch, tmp_path, cap
     assert calls[-1] == "CoreSdk_ShutDown"
     assert module.lib.calibrations == {11: b"right glove .mcal"}
     log = caplog.text
+    assert module.lib.pinch_compensation is True  # off in this SDK until the bridge sets it
     assert "MANUS pinch compensation: on" in log
     assert f"Loaded the right glove's calibration {tmp_path / 'Calibration_right.mcal'}" in log
     assert "Streaming UNCALIBRATED left glove" in log and "Calibration_left.mcal" in log
@@ -639,6 +646,28 @@ def test_the_bridge_streams_sorted_hands_from_the_sdk(monkeypatch, tmp_path, cap
     stamps = [m.header.stamp.sec * 1_000_000_000 + m.header.stamp.nanosec for m in parsed]
     assert before <= stamps[0] and stamps == sorted(stamps) and stamps[-1] <= after
     assert all(len(m.left_mocap_pose) == len(m.right_mocap_pose) == 25 for m in parsed)
+
+
+def test_pinch_compensation_is_set_as_asked_and_a_setting_that_does_not_take_is_a_warning(
+    monkeypatch, caplog
+):
+    module, _ = _two_gloves(monkeypatch, _clip(1)[0])
+    caplog.set_level("INFO", logger="manus_bridge")
+
+    def set_up(**kwargs):
+        running = bridge.ManusBridge(**kwargs)
+        running.ffi, running.lib = module.ffi, module.lib
+        running.enums = sys.modules["manus_sdk.generated._enums"]
+        running._set_pinch_compensation()
+        return running
+
+    assert not set_up(pinch_compensation=False).warnings
+    assert module.lib.pinch_compensation is False
+    assert "MANUS pinch compensation: off" in caplog.text
+    module.lib.CoreSdk_SetRawSkeletonPinchCompensation = lambda enable: 0  # ignores it
+    assert set_up().warnings == {
+        "pinch_compensation": "MANUS pinch compensation is off, not on"
+    }  # teleop hears it too
 
 
 def test_teleop_hears_why_no_hands_come_while_the_sdk_is_not_connected(monkeypatch, tmp_path):

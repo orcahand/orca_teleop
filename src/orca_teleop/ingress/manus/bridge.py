@@ -173,9 +173,15 @@ def _node_row(node: Any) -> list[float]:
 class ManusBridge:
     """The MANUS SDK (integrated mode) on one side, a ZMQ PUB socket on the other."""
 
-    def __init__(self, bind: str = DEFAULT_BIND, calibration_dir: str | Path = "."):
+    def __init__(
+        self,
+        bind: str = DEFAULT_BIND,
+        calibration_dir: str | Path = ".",
+        pinch_compensation: bool = True,
+    ):
         self.bind = bind
         self.calibration_dir = Path(calibration_dir)
+        self.pinch_compensation = pinch_compensation
         # (t_ns, monotonic s, stream, the SDK's data, copied) per SDK callback, in order.
         self._frames: queue.SimpleQueue = queue.SimpleQueue()
         self._layouts: dict[int, tuple[list[int], str, list[int]]] = {}  # ids, side, rows
@@ -244,7 +250,7 @@ class ManusBridge:
         if self._stop.is_set():
             return
         self._clear("not_connected", "The MANUS SDK is connected now")
-        self._log_pinch_compensation()
+        self._set_pinch_compensation()
         # The hand stays at the origin: the retargeter wants the fingers, not the wrist path.
         if not self._ok(lib.CoreSdk_SetRawSkeletonHandMotion(enums.HandMotion.None_)):
             self._warn("hand_motion", "Could not turn off the skeleton's hand motion")
@@ -264,18 +270,27 @@ class ManusBridge:
         logger.info("MANUS SDK connected (%s)", ffi.string(hosts[0].hostName).decode())
         return True
 
-    def _log_pinch_compensation(self) -> None:
-        """Whether the SDK pulls the raw skeleton's fingertips together in a pinch: it moves
-        the hands the retargeter gets, and MANUS's default for it has changed before."""
+    def _set_pinch_compensation(self) -> None:
+        """Pinch compensation pulls the raw skeleton's fingertips together in a pinch, so
+        they meet as the wearer's do, at some cost to the joint angles. It moves the hands
+        the retargeter gets, and MANUS's default for it has changed before (3.2.1: "enabled
+        by default again"): the bridge sets it, then logs what the SDK reports."""
+        lib, codes = self.lib, self.enums.SDKReturnCode
+        wanted = "on" if self.pinch_compensation else "off"
+        result = lib.CoreSdk_SetRawSkeletonPinchCompensation(self.pinch_compensation)
+        if not self._ok(result):
+            text = f"Could not turn MANUS pinch compensation {wanted} ({_name(codes, result)})"
+            self._warn("pinch_compensation", text)
         enabled = self.ffi.new("bool*")
-        result = self.lib.CoreSdk_GetRawSkeletonPinchCompensation(enabled)
-        if self._ok(result):
-            logger.info("MANUS pinch compensation: %s", "on" if enabled[0] else "off")
+        result = lib.CoreSdk_GetRawSkeletonPinchCompensation(enabled)
+        if not self._ok(result):
+            logger.warning("Could not read MANUS pinch compensation (%s)", _name(codes, result))
+            return
+        state = "on" if enabled[0] else "off"
+        if state == wanted:
+            logger.info("MANUS pinch compensation: %s", state)
         else:
-            logger.warning(
-                "Could not read the MANUS pinch compensation (%s)",
-                _name(self.enums.SDKReturnCode, result),
-            )
+            self._warn("pinch_compensation", f"MANUS pinch compensation is {state}, not {wanted}")
 
     # ----- SDK threads: copy the data out of C memory and queue it, nothing more ----------
 
@@ -566,9 +581,16 @@ def main(argv: list[str] | None = None) -> None:
         help="the folder with Calibration_left.mcal and Calibration_right.mcal "
         "(default: the current folder)",
     )
+    parser.add_argument(
+        "--no-pinch-compensation",
+        dest="pinch_compensation",
+        action="store_false",
+        help="turn MANUS's pinch compensation off (default: on, so the raw skeleton's "
+        "fingertips meet in a pinch as the wearer's do, at some cost to the joint angles)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s | %(message)s")
-    bridge = ManusBridge(wire.zmq_address(args.bind), args.calibration_dir)
+    bridge = ManusBridge(wire.zmq_address(args.bind), args.calibration_dir, args.pinch_compensation)
     for name in ("SIGTERM", "SIGHUP"):  # kill, or the SSH session closing (no SIGHUP on Windows)
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: bridge.stop())  # end cleanly

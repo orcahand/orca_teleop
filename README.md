@@ -223,6 +223,8 @@ older `manus-client` first if it runs. When all is well, the bridge logs:
 ```text
 Publishing glove frames on tcp://127.0.0.1:2044
 MANUS SDK connected (SDKIntegrated)
+MANUS pinch compensation: on
+MANUS SDK 3.2.0
 MANUS licence: ..., sdk, raw, ..., integrated, ..., linuxTarget, ...
 Glove 12345678 is the right hand, 25 nodes
 Loaded the right glove's calibration /home/you/gloves/Calibration_right.mcal (Success)
@@ -232,6 +234,10 @@ Sent per second: ergonomics 121, landscape 1, raw_device_data 121, right 121
 `--calibration-dir` is the folder with the `.mcal` files (default: the current
 folder). A glove without a file streams uncalibrated, with a warning; the bridge
 tries the file again every 5 s, so a file you add later is picked up.
+
+The bridge turns MANUS's pinch compensation on: in a pinch it moves the skeleton's
+fingertips together as yours touch, at some cost to the finger joint angles, which
+the retargeter's pinch term relies on. `--no-pinch-compensation` turns it off.
 
 ### 4. Start teleop (teleop computer)
 
