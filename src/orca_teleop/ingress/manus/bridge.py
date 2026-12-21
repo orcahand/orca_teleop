@@ -181,6 +181,7 @@ class ManusBridge:
         self._layouts: dict[int, tuple[list[int], str, list[int]]] = {}  # ids, side, rows
         self._calibration_tried: dict[int, float] = {}  # glove id -> monotonic s of the last try
         self._licence_logged = False
+        self._version_logged = False
         self._last_seen: dict[int, tuple[float, str]] = {}  # glove id -> (monotonic, side)
         self._sent, self._t_sent = 0, time.monotonic()  # messages sent, and when the last
         self.warnings: dict[str, str] = {}  # code -> text, in every message while they last
@@ -400,15 +401,29 @@ class ManusBridge:
             for glove in data["data"]:
                 names = (sdk_plain(self.ffi, i, kind) for i in range(len(glove["data"])))
                 glove["data"] = dict(zip(names, glove["data"], strict=True))
-        elif stream == "landscape" and data["gloveDevices"]["dongleCount"]:
-            self._check_licence(data["settings"]["license"])  # read once there's a dongle
-            if data["gloveDevices"]["gloveCount"]:
-                self._clear("no_glove", "The dongle sees a glove now")
-            else:
-                self._warn("no_glove", "The dongle sees no glove: switch it on (and pair it)")
+        elif stream == "landscape":
+            self._log_version(data.get("settings", {}).get("manusCoreVersion"))
+            if data["gloveDevices"]["dongleCount"]:
+                self._check_licence(data["settings"]["license"])  # read once there's a dongle
+                if data["gloveDevices"]["gloveCount"]:
+                    self._clear("no_glove", "The dongle sees a glove now")
+                else:
+                    self._warn("no_glove", "The dongle sees no glove: switch it on (and pair it)")
         elif stream == "system":
             logger.info("MANUS system message: %s", data)
         return data
+
+    def _log_version(self, version: dict | None) -> None:
+        """Once, the SDK's version, from the first landscape that has one. The SDK package's
+        version can differ (MANUS's 3.2.1 Windows package ships its Python SDK as 3.2.0), and
+        in integrated mode CoreSdk_GetVersionsAndCheckCompatibility gives empty versions: the
+        landscape's Core is the SDK's own."""
+        if self._version_logged or not version or not version.get("major"):
+            return
+        self._version_logged = True
+        number = ".".join(str(version.get(part, 0)) for part in ("major", "minor", "patch"))
+        label = version.get("label")
+        logger.info("MANUS SDK %s%s", number, f" ({label})" if label else "")
 
     def _check_licence(self, licence: dict) -> None:
         """On each landscape with a dongle: warn about each stream the licence lacks a

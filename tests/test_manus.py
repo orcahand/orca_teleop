@@ -363,6 +363,9 @@ typedef struct ManusTransform {
 } ManusTransform;
 typedef struct ManusTimestamp { uint64_t time; } ManusTimestamp;
 typedef struct ManusHost { char hostName[256]; char ipAddress[40]; } ManusHost;
+typedef struct Version {
+    uint32_t major; uint32_t minor; uint32_t patch; char label[16]; char sha[16]; char tag[16];
+} Version;
 typedef struct CoordinateSystemVUH {
     int view; int up; int handedness; float unitScale;
 } CoordinateSystemVUH;
@@ -393,7 +396,9 @@ typedef struct DeviceLandscape {
     uint32_t dongleCount; GloveLandscapeData gloves[32]; uint32_t gloveCount;
 } DeviceLandscape;
 typedef struct LicenseInfo { bool sdk; bool raw; bool integrated; bool linuxTarget; } LicenseInfo;
-typedef struct SettingsLandscape { LicenseInfo license; } SettingsLandscape;
+typedef struct SettingsLandscape {
+    Version manusCoreVersion; LicenseInfo license;
+} SettingsLandscape;
 typedef struct Landscape { DeviceLandscape gloveDevices; SettingsLandscape settings; } Landscape;
 typedef struct SystemMessage { int type; char infoString[256]; uint32_t infoUInt; } SystemMessage;
 """
@@ -656,25 +661,27 @@ def test_every_sdk_stream_goes_out_and_a_missing_licence_feature_is_reported(
     """Ergonomics, raw device data, landscape and system messages go out as the SDK's
     structs in JSON. A landscape without a dongle has no licence yet: nothing stops. Then
     the licence lacks Raw: a warning, but raw device data still goes out if the SDK gives it.
-    Teleop's publisher skips those messages."""
+    The first landscape with a version logs it. Teleop's publisher skips those messages."""
     module, _ = _two_gloves(monkeypatch, _clip(1)[0])
     caplog.set_level("INFO", logger="manus_bridge")
     running = _Running(module, tmp_path)
     try:
         running.first_with_both_hands()
-        _fire(module, "landscape")  # no dongle yet, so no licence: all False
+        _fire(module, "landscape")  # no dongle yet, so no licence: all False; no version
         _fire(module, "raw_device_data", rawDeviceDataCount=1)  # still goes out
         licence = {"sdk": True, "raw": False, "integrated": True, "linuxTarget": True}
-        _fire(
-            module,
-            "landscape",
-            gloveDevices={
-                "dongleCount": 1,
-                "gloves": [{"id": 11, "side": 2, "batteryPercentage": 80}],
-                "gloveCount": 1,
-            },
-            settings={"license": licence},
-        )
+        version = {"major": 3, "minor": 2, "patch": 0}
+        for _ in range(2):  # the version is logged once
+            _fire(
+                module,
+                "landscape",
+                gloveDevices={
+                    "dongleCount": 1,
+                    "gloves": [{"id": 11, "side": 2, "batteryPercentage": 80}],
+                    "gloveCount": 1,
+                },
+                settings={"manusCoreVersion": version, "license": licence},
+            )
         _fire(
             module,
             "ergonomics",
@@ -685,23 +692,27 @@ def test_every_sdk_stream_goes_out_and_a_missing_licence_feature_is_reported(
         _fire(module, "raw_device_data", rawDeviceDataCount=2)  # not licensed: still sent
         _fire(module, "system", type=3, infoString=b"hello", infoUInt=7)
         _fire(module, "raw_skeleton", skeletonsCount=2)
-        messages = running.receive(7)
+        messages = running.receive(8)
     finally:
         running.stop()
     streams = [wire.sdk_data(raw) for raw in messages]
     assert [name for name, _ in streams] == [
-        *("landscape", "raw_device_data", "landscape", "ergonomics", "raw_device_data"),
-        *("system", "raw_skeleton"),
+        *("landscape", "raw_device_data", "landscape", "landscape", "ergonomics"),
+        *("raw_device_data", "system", "raw_skeleton"),
     ]
-    landscape, ergonomics, system = (streams[i][1] for i in (2, 3, 5))
+    landscape, ergonomics, system = (streams[i][1] for i in (2, 4, 6))
     assert landscape == {
         "gloveDevices": {
             "dongleCount": 1,
             "gloves": [{"id": 11, "side": "Right", "batteryPercentage": 80}],
             "gloveCount": 1,
         },
-        "settings": {"license": licence},
+        "settings": {
+            "manusCoreVersion": {**version, "label": "", "sha": "", "tag": ""},
+            "license": licence,
+        },
     }  # cut to gloveCount, the enum named
+    assert caplog.text.count("MANUS SDK 3.2.0") == 1
     assert ergonomics["data"] == [
         {
             "id": 11,
