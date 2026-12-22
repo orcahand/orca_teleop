@@ -355,7 +355,14 @@ typedef enum ErgonomicsDataType {
     ErgonomicsDataType_RightFingerIndexMCPStretch,
     ErgonomicsDataType_MAX_SIZE
 } ErgonomicsDataType;
-typedef int SetGloveCalibrationReturnCode;
+typedef enum SDKReturnCode {
+    SDKReturnCode_Success, SDKReturnCode_Error, SDKReturnCode_InvalidArgument
+} SDKReturnCode;
+typedef enum SetGloveCalibrationReturnCode {
+    SetGloveCalibrationReturnCode_Error,
+    SetGloveCalibrationReturnCode_Success,
+    SetGloveCalibrationReturnCode_VersionError
+} SetGloveCalibrationReturnCode;
 typedef struct ManusVec3 { float x; float y; float z; } ManusVec3;
 typedef struct ManusQuaternion { float w; float x; float y; float z; } ManusQuaternion;
 typedef struct ManusTransform {
@@ -427,7 +434,7 @@ def _fake_manus_sdk(monkeypatch, skeletons: dict[int, np.ndarray], node_orders: 
     ffi = cffi.FFI()
     ffi.cdef(_SDK_CDEF)
     enums = types.SimpleNamespace(
-        SDKReturnCode=enum.IntEnum("SDKReturnCode", {"Success": 0, "NotConnected": 1}),
+        SDKReturnCode=enum.IntEnum("SDKReturnCode", {"Success": 0, "InvalidArgument": 1}),
         SetGloveCalibrationReturnCode=enum.IntEnum(
             "SetGloveCalibrationReturnCode", {"Error": 0, "Success": 1, "VersionError": 2}
         ),
@@ -661,6 +668,7 @@ def test_pinch_compensation_is_set_as_asked_and_a_setting_that_does_not_take_is_
         running._set_pinch_compensation()
         return running
 
+    module.lib.pinch_compensation = True  # on, as MANUS 3.2.1's default
     assert not set_up(pinch_compensation=False).warnings
     assert module.lib.pinch_compensation is False
     assert "MANUS pinch compensation: off" in caplog.text
@@ -668,6 +676,12 @@ def test_pinch_compensation_is_set_as_asked_and_a_setting_that_does_not_take_is_
     assert set_up().warnings == {
         "pinch_compensation": "MANUS pinch compensation is off, not on"
     }  # teleop hears it too
+    module.lib.pinch_compensation = True
+    module.lib.CoreSdk_SetRawSkeletonPinchCompensation = lambda enable: 1  # fails
+    caplog.clear()
+    assert not set_up().warnings  # the SDK has it on anyway: nothing to warn about
+    assert "MANUS pinch compensation: on (Set: Error)" in caplog.text
+    assert "WARNING" not in caplog.text
 
 
 def test_teleop_hears_why_no_hands_come_while_the_sdk_is_not_connected(monkeypatch, tmp_path):
@@ -760,7 +774,7 @@ def test_every_sdk_stream_goes_out_and_a_missing_licence_feature_is_reported(
     for raw in messages[2:]:
         assert "licence_raw_device_data" in wire.bridge_warnings(raw)
     publisher = ManusPublisher(handedness="right")
-    for raw in messages[:6]:
+    for raw in messages[:-1]:  # all but the last, raw_skeleton
         assert wire.decode(raw)[1] == {}
         assert publisher.keypoints_from_message(raw) == (None, [])
 
@@ -994,11 +1008,33 @@ def test_a_missing_or_rejected_calibration_streams_uncalibrated_and_says_so(
     assert "Loaded the right glove's calibration" in caplog.text and "Success" in caplog.text
 
 
+def test_return_codes_are_named_from_the_c_header(monkeypatch):
+    """MANUS's generated Python SDKReturnCode skips Error (1): names come from the header."""
+    module, _ = _fake_manus_sdk(monkeypatch, {}, {})
+    assert bridge._name(module.ffi, "SDKReturnCode", 1) == "Error"
+    assert bridge._name(module.ffi, "SDKReturnCode", 2) == "InvalidArgument"
+    assert bridge._name(module.ffi, "SDKReturnCode", 99) == 99  # no name: the number
+    assert bridge._name(module.ffi, "NoSuchType", 1) == 1
+
+
+def test_the_locale_is_left_alone_off_linux(monkeypatch, caplog):
+    """Only the Linux SDK aborts without the locale variables."""
+    module, _ = _fake_manus_sdk(monkeypatch, {}, {})
+    for name in bridge._LOCALE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    caplog.set_level("INFO", logger="manus_bridge")
+    bridge.ManusBridge().start_sdk()
+    assert module.lib.locale == {name: None for name in bridge._LOCALE_VARS}
+    assert "which aborts without them" not in caplog.text
+
+
 @pytest.mark.parametrize("lang", [None, "de_CH.UTF-8"])
 def test_missing_locale_variables_are_set_before_the_sdk_starts(monkeypatch, caplog, lang):
-    """The MANUS SDK aborts in CoreSdk_InitializeIntegrated without them (a bare
+    """The Linux MANUS SDK aborts in CoreSdk_InitializeIntegrated without them (a bare
     environment: SSH, a service); set ones stay as they are."""
     module, calls = _fake_manus_sdk(monkeypatch, {}, {})  # it puts them back at the end
+    monkeypatch.setattr(sys, "platform", "linux")
     for name in bridge._LOCALE_VARS:
         monkeypatch.delenv(name, raising=False)
     if lang:

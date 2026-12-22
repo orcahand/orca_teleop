@@ -778,6 +778,29 @@ def test_sigterm_and_sighup_close_the_hand(monkeypatch, name):
     assert signal.getsignal(sig) is previous
 
 
+def test_sigbreak_stops_teleop_like_the_other_signals(monkeypatch):
+    """Windows sends SIGBREAK for Ctrl+Break. POSIX has none, so SIGUSR1 stands in."""
+    import signal
+
+    from orca_teleop.pipeline import _StopSignals
+
+    if not hasattr(signal, "SIGBREAK"):
+        monkeypatch.setattr(signal, "SIGBREAK", signal.SIGUSR1, raising=False)
+    sig = signal.SIGBREAK
+    previous = signal.getsignal(sig)
+    stop = threading.Event()
+    signals = _StopSignals(stop)
+    try:
+        signals.starting = False
+        handler = signal.getsignal(sig)
+        assert handler is not previous
+        handler(sig, None)
+        assert stop.is_set()
+    finally:
+        signals.restore()
+    assert signal.getsignal(sig) is previous
+
+
 def test_log_current_without_a_log_file_is_refused(monkeypatch):
     from orca_teleop.cli import teleop_hand
 

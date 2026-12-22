@@ -869,9 +869,10 @@ def run(
 
 
 class _StopSignals:
-    """Ctrl+C, SIGTERM and SIGHUP (a closed terminal) all end ``run()`` the same way, once.
+    """Ctrl+C, SIGTERM, SIGHUP (a closed terminal) and SIGBREAK (Windows: Ctrl+Break) all
+    end ``run()`` the same way, once.
 
-    Without this, SIGTERM and SIGHUP kill the process with the torque on. The first
+    Without this, SIGTERM, SIGHUP and SIGBREAK kill the process with the torque on. The first
     signal sets ``stop_event``; while ``starting`` it also raises KeyboardInterrupt,
     so a blocking start-up step (a port picker, init, a calibration) stops. Every
     later signal is ignored: under ``uv run`` one Ctrl+C reaches the process twice,
@@ -879,7 +880,7 @@ class _StopSignals:
     torque-off. Handlers live in the main thread only; elsewhere this does nothing.
     """
 
-    NAMES = ("SIGINT", "SIGTERM", "SIGHUP")
+    NAMES = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")  # each where the OS has it
 
     def __init__(self, stop_event: threading.Event) -> None:
         self.starting = True

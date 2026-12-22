@@ -41,20 +41,29 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) { throw "failed (exit $LASTEXITCODE): $($args -join ' ')" }
 }
 
+function Get-PlainPath([string]$Path) {
+    # The file system path Python can read: Convert-Path gives \\server\share, not
+    # PowerShell's provider form, for a network folder. No trailing backslash except on a
+    # drive root, so the value stays a plain path when conda quotes it.
+    $full = Convert-Path -LiteralPath $Path
+    if ($full -match '^[A-Za-z]:\\$') { return $full }
+    return $full.TrimEnd('\')
+}
+
 $conda = if ($env:CONDA_EXE) { $env:CONDA_EXE } else { (Get-Command conda.exe -ErrorAction SilentlyContinue).Source }
 if (-not $conda) {
     $conda = Join-Path $HOME "miniforge3\Scripts\conda.exe"
-    if (-not (Test-Path $conda)) { throw "conda not found: install Miniforge (README, Windows)" }
+    if (-not (Test-Path -LiteralPath $conda)) { throw "conda not found: install Miniforge (README, Windows)" }
 }
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv not found: install uv (README, Windows)" }
-if ($ManusSdkDir -and -not (Test-Path (Join-Path $ManusSdkDir "Python\manus_sdk"))) {
+if ($ManusSdkDir -and -not (Test-Path -LiteralPath (Join-Path $ManusSdkDir "Python\manus_sdk"))) {
     throw "no Python\manus_sdk in ${ManusSdkDir}: give the unpacked MANUS SDK folder"
 }
-if ($DescriptionDir -and -not (Test-Path (Join-Path $DescriptionDir "v2"))) {
+if ($DescriptionDir -and -not (Test-Path -LiteralPath (Join-Path $DescriptionDir "v2"))) {
     throw "no v2 folder in ${DescriptionDir}: give the orcahand_description checkout"
 }
 
-$envs = (& $conda env list --json | ConvertFrom-Json).envs
+$envs = (Invoke-Checked $conda env list --json | ConvertFrom-Json).envs
 if ($envs | Where-Object { (Split-Path -Leaf $_) -eq $Name }) {
     Write-Host "Updating the conda environment $Name"
     Invoke-Checked $conda env update -n $Name -f (Join-Path $repo "environment.yml")
@@ -81,10 +90,10 @@ Invoke-Checked $conda run -n $Name --no-capture-output python -m pip install --n
 Invoke-Checked $conda run -n $Name --no-capture-output python -m pip install --no-deps -e $repo
 
 if ($DescriptionDir) {
-    Invoke-Checked $conda env config vars set -n $Name "ORCAHAND_DESCRIPTION_DIR=$((Resolve-Path $DescriptionDir).Path)"
+    Invoke-Checked $conda env config vars set -n $Name "ORCAHAND_DESCRIPTION_DIR=$(Get-PlainPath $DescriptionDir)"
 }
 if ($ManusSdkDir) {
-    Invoke-Checked $conda env config vars set -n $Name "PYTHONPATH=$((Resolve-Path (Join-Path $ManusSdkDir 'Python')).Path)"
+    Invoke-Checked $conda env config vars set -n $Name "PYTHONPATH=$(Get-PlainPath (Join-Path $ManusSdkDir 'Python'))"
 }
 
 Invoke-Checked $conda run -n $Name python -c "import torch, pinocchio, nlopt, zmq, orca_teleop; print('orca-teleop environment ready')"

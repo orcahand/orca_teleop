@@ -31,6 +31,7 @@ import os
 import platform
 import queue
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -159,9 +160,15 @@ def fill_locale(env: Any = os.environ) -> list[str]:
     return missing
 
 
-def _name(enum: Any, value: Any) -> Any:
-    """An SDK return code's name, for the log."""
-    return next((code.name for code in enum if code == value), value)
+def _name(ffi: Any, ctype: str, value: Any) -> Any:
+    """An SDK enum value's name, for the log, from the C header's enum: MANUS's generated
+    Python enums can skip a member (3.2.1's SDKReturnCode has no Error, so each name after
+    it would be one off). The value itself when the header has no name for it."""
+    try:
+        name = ffi.typeof(ctype).elements.get(int(value))
+    except Exception:  # no such enum in the header (or not an enum): a log name never stops
+        return value
+    return value if name is None else name.removeprefix(f"{ctype}_")
 
 
 def _node_row(node: Any) -> list[float]:
@@ -203,12 +210,13 @@ class ManusBridge:
     def _check(self, result: Any, what: str) -> None:
         if not self._ok(result):
             raise RuntimeError(
-                f"MANUS SDK: {what} failed ({_name(self.enums.SDKReturnCode, result)})"
+                f"MANUS SDK: {what} failed ({_name(self.ffi, 'SDKReturnCode', result)})"
             )
 
     def start_sdk(self, socket: Any = None) -> None:
         """Initialize (integrated), register the stream callbacks, set the frame, connect."""
-        if filled := fill_locale():
+        # The Linux SDK aborts without the locale variables; Windows has none and needs none.
+        if sys.platform.startswith("linux") and (filled := fill_locale()):
             logger.info("Set %s for the MANUS SDK, which aborts without them", ", ".join(filled))
         try:
             import manus_sdk
@@ -275,22 +283,31 @@ class ManusBridge:
         they meet as the wearer's do, at some cost to the joint angles. It moves the hands
         the retargeter gets, and MANUS's default for it has changed before (3.2.1: "enabled
         by default again"): the bridge sets it, then logs what the SDK reports."""
-        lib, codes = self.lib, self.enums.SDKReturnCode
+        lib = self.lib
         wanted = "on" if self.pinch_compensation else "off"
         result = lib.CoreSdk_SetRawSkeletonPinchCompensation(self.pinch_compensation)
-        if not self._ok(result):
-            text = f"Could not turn MANUS pinch compensation {wanted} ({_name(codes, result)})"
-            self._warn("pinch_compensation", text)
+        # A failed Set only matters if the SDK does not have the wanted state anyway.
+        set_failed = (
+            "" if self._ok(result) else f" (Set: {_name(self.ffi, 'SDKReturnCode', result)})"
+        )
         enabled = self.ffi.new("bool*")
         result = lib.CoreSdk_GetRawSkeletonPinchCompensation(enabled)
         if not self._ok(result):
-            logger.warning("Could not read MANUS pinch compensation (%s)", _name(codes, result))
+            if set_failed:
+                text = f"Could not turn MANUS pinch compensation {wanted}{set_failed}"
+                self._warn("pinch_compensation", text)
+            logger.warning(
+                "Could not read MANUS pinch compensation (%s)",
+                _name(self.ffi, "SDKReturnCode", result),
+            )
             return
         state = "on" if enabled[0] else "off"
         if state == wanted:
-            logger.info("MANUS pinch compensation: %s", state)
+            self.warnings.pop("pinch_compensation", None)  # from an earlier call, if any
+            logger.info("MANUS pinch compensation: %s%s", state, set_failed)
         else:
-            self._warn("pinch_compensation", f"MANUS pinch compensation is {state}, not {wanted}")
+            text = f"MANUS pinch compensation is {state}, not {wanted}{set_failed}"
+            self._warn("pinch_compensation", text)
 
     # ----- SDK threads: copy the data out of C memory and queue it, nothing more ----------
 
@@ -362,12 +379,12 @@ class ManusBridge:
         self.ffi.memmove(buf, data, len(data))
         result = self.ffi.new("SetGloveCalibrationReturnCode*")
         call = self.lib.CoreSdk_SetGloveCalibration(glove_id, buf, len(data), result)
-        code = _name(self.enums.SetGloveCalibrationReturnCode, result[0])
+        code = _name(self.ffi, "SetGloveCalibrationReturnCode", result[0])
         if self._ok(call) and result[0] == self.enums.SetGloveCalibrationReturnCode.Success:
             logger.info("Loaded the %s glove's calibration %s (%s)", side, path, code)
             self._clear(f"uncalibrated_{side}", f"The {side} glove is calibrated now ({path})")
         else:
-            call = _name(self.enums.SDKReturnCode, call)
+            call = _name(self.ffi, "SDKReturnCode", call)
             self._warn(
                 f"uncalibrated_{side}",
                 f"Streaming UNCALIBRATED {side} glove: the MANUS SDK rejected {path} "
@@ -591,7 +608,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s | %(message)s")
     bridge = ManusBridge(wire.zmq_address(args.bind), args.calibration_dir, args.pinch_compensation)
-    for name in ("SIGTERM", "SIGHUP"):  # kill, or the SSH session closing (no SIGHUP on Windows)
+    # kill, the SSH session closing, Ctrl+Break on Windows: each where the OS has it
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: bridge.stop())  # end cleanly
     bridge.run()
