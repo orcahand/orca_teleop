@@ -298,6 +298,7 @@ which logs it once as `Glove bridge: ...` and once more when it clears.
 | ... may not come: your MANUS licence does not include ... | The licence lacks a feature that a data stream needs. | Ask MANUS for the feature; the bridge still sends what the SDK gives. |
 | Two gloves report the left/right hand | Two gloves claim one side; only the first goes out. | Pair one glove per side. |
 | The bridge falls behind | The glove computer is too slow; old hand frames are skipped. | Close other programs, or use a faster computer. |
+| MANUS pinch compensation is off, not on (or on, not off), or: Could not turn MANUS pinch compensation on/off | The SDK did not take the setting (see [3. Start the bridge](#3-start-the-bridge-glove-computer)). The hands still go out, but the glove's fingertips may not meet in a pinch. | Restart the bridge. |
 
 On the teleop side, `No glove frames from ... yet` means that nothing arrives: check
 that the bridge runs, the address, and the SSH tunnel or firewall.
@@ -364,21 +365,36 @@ pinocchio from conda-forge (`environment.yml`), everything else at `uv.lock`'s v
    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
    ```
 
-2. Clone orcahand_description (see [Setup](#setup), step 2), and unzip MANUS's SDK
-   package for Windows (`MANUS_Core_<version>_SDK_Windows.zip`), for example to
-   `C:\MANUS_SDK`.
+2. Clone orcahand_description (see [Setup](#setup), step 2). PowerShell does not
+   expand `~` for git, so give the full path:
+
+   ```powershell
+   git clone git@github.com:orcahand/orcahand_description.git $env:USERPROFILE\Documents\orcahand_description
+   ```
+
+   For gloves only: unzip MANUS's SDK package for Windows
+   (`MANUS_Core_<version>_SDK_Windows.zip`), for example to `C:\MANUS_SDK`.
 3. In a new PowerShell, from this repository's folder, build the environment
    `orca-teleop`:
 
    ```powershell
-   .\scripts\setup_windows.ps1 -DescriptionDir C:\path\to\orcahand_description -ManusSdkDir C:\MANUS_SDK
+   # webcam only
+   .\scripts\setup_windows.ps1 -DescriptionDir $env:USERPROFILE\Documents\orcahand_description
+   # with gloves: also the MANUS SDK folder
+   .\scripts\setup_windows.ps1 -DescriptionDir $env:USERPROFILE\Documents\orcahand_description -ManusSdkDir C:\MANUS_SDK
    ```
 
-   The two folders are stored in the environment (`ORCAHAND_DESCRIPTION_DIR`, and
+   The folders are stored in the environment (`ORCAHAND_DESCRIPTION_DIR`, and
    `PYTHONPATH` for the MANUS SDK), so every `conda activate orca-teleop` sets them.
    After a pull that changes `uv.lock` or `environment.yml`, run the script again
    (without arguments). `pytest` checks the environment; the tests that signal their
    own process are POSIX only and are skipped.
+
+   The `uv run` commands of [Run](#run), [MANUS gloves](#manus-gloves) and the tests
+   then run inside `conda activate orca-teleop`, without `uv run` and its options:
+   `uv run --extra teleop orca-teleop-hand` becomes `orca-teleop-hand`. `uv run` would
+   build its own environment, which needs pinocchio from PyPI. The rest of the README
+   is written for bash on Linux or macOS.
 
 ### 2. Calibrate the gloves (once per person)
 
@@ -407,8 +423,9 @@ conda activate orca-teleop
 orca-teleop-hand --source manus --dry-run --viewer
 ```
 
-Ctrl+C stops either; teleop turns the torque off where the hand is. The hand is found
-on its COM port by itself; a hand without a calibration calibrates at the first start
+Ctrl+C stops either; teleop turns the torque off where the hand is.
+Do not close a window with its X: Windows then ends the program at once, and the hand
+keeps its torque on. The hand is found on its COM port by itself; a hand without a calibration calibrates at the first start
 (see [Run](#run)).
 
 If `import torch` fails with `WinError 127` or `OMP: Error #15`, the environment has
